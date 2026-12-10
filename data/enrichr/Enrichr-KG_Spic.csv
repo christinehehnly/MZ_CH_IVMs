@@ -1,0 +1,16 @@
+Term,Library,p-value,q-value,z-score,combined score
+increased circulating ferritin level MP:0011890,MGI_Mammalian_Phenotype_Level_4_2021,0.000078451,0.007178,199.7,1887
+cellular response to low-density lipoprotein particle stimulus (GO:0071404),GO_Biological_Process_2021,0.0001581,0.03178,133.1,1165
+regulation of sequestering of triglyceride (GO:0010889),GO_Biological_Process_2021,0.0001823,0.03178,122.8,1058
+regulation of cholesterol storage (GO:0010885),GO_Biological_Process_2021,0.0002082,0.03178,114.1,966.8
+hyperlipidemia MP:0001548,MGI_Mammalian_Phenotype_Level_4_2021,0.000265,0.0194,99.78,821.8
+impaired macrophage phagocytosis MP:0001798,MGI_Mammalian_Phenotype_Level_4_2021,0.000020966,0.002558,67.35,725.5
+mononuclear cell differentiation (GO:1903131),GO_Biological_Process_2021,0.0005591,0.05893,66.5,498
+transition metal ion homeostasis (GO:0055076),GO_Biological_Process_2021,0.0006967,0.05893,59.1,429.6
+oxidative stress MP:0003674,MGI_Mammalian_Phenotype_Level_4_2021,0.000008723,0.00173,36.78,428.5
+increased circulating alanine transaminase level MP:0002941,MGI_Mammalian_Phenotype_Level_4_2021,9.4516E-06,0.00173,36.01,416.6
+Ferroptosis,KEGG_2021_Human,0.001393,0.03019,40.89,268.9
+Fluid shear stress and atherosclerosis,KEGG_2021_Human,0.000034628,0.002251,25.56,262.5
+Glutathione metabolism,KEGG_2021_Human,0.002676,0.04348,28.97,171.6
+Osteoclast differentiation,KEGG_2021_Human,0.0006542,0.02126,20.01,146.7
+PPAR signaling pathway,KEGG_2021_Human,0.004465,0.05751,22.11,119.7

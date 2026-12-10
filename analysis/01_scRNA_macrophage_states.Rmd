@@ -1,0 +1,612 @@
+---
+title: "ChP macrophage states in embryonic ChP scRNA-seq (SCP1366)"
+author: "Christine Hehnly"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+---
+
+Re-analysis of the embryonic choroid plexus scRNA-seq from Dani et al. 2021
+(Single Cell Portal SCP1366). Macrophages are re-clustered into four states,
+compared against published brain and peritoneal macrophage signatures, and
+CellChat is used to look at signals from ChP support cells to each state.
+
+| Panel | Output (`results/01_scRNA/`) |
+|---|---|
+| Fig. 2e | `Fig2/UMAP_macrophage_states` |
+| Fig. 2f | `Fig2/Enrichr_terms_by_state` |
+| Fig. 2j | `Fig2/CellChat_support_to_macrophage_pathways` |
+| Fig. 2k | `Fig2/CellChat_signaling_role` |
+| Fig. 5b | `Fig5/UMAP_states_BAM_Microglia_YAM_ATM` |
+| Supp. Fig. 2e, f | `FigS2/ElbowPlot`, `FigS2/JackStraw` |
+| Supp. Fig. 2g | `FigS2/Heatmap_top_cluster_markers` |
+| Supp. Fig. 2h | `FigS2/Macrophage_state_percentages` |
+| Supp. Fig. 2 (Du / Van Hove) | `FigS2/Du_VanHove_dotplot` |
+| Supp. Fig. 5a | `FigS5/UMAP_states`, `FigS5/UMAP_Hammond_Silvin_modules` |
+| Supp. Fig. 5b | `FigS5/Module_score_boxplots` |
+| Supp. Fig. 5c | `FigS5/UMAP_LPM_SPM_Monocyte`, `FigS5/LPM_SPM_Monocyte_boxplots` |
+| Supp. Fig. 5d | `FigS5/Signature_dotplot` |
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+```{r libraries}
+library(here)
+source(here("R", "paths.R"))
+source(here("R", "plot_theme.R"))
+source(here("R", "gene_sets.R"))
+
+library(tidyverse)
+library(Seurat)
+library(Matrix)
+library(patchwork)
+library(cowplot)
+library(CellChat)
+library(rstatix)
+
+set.seed(1234)
+
+fig2_dir  <- make_out_dir("01_scRNA", "Fig2")
+figS2_dir <- make_out_dir("01_scRNA", "FigS2")
+fig5_dir  <- make_out_dir("01_scRNA", "Fig5")
+figS5_dir <- make_out_dir("01_scRNA", "FigS5")
+```
+
+```{r helpers}
+umap_theme <- theme_minimal(base_size = 13) +
+  theme(plot.title = element_text(size = 15, face = "bold", hjust = 0),
+        axis.title = element_text(size = 11, color = "black"),
+        axis.text = element_text(size = 9, color = "black"),
+        panel.grid.major = element_line(color = "grey90", linewidth = 0.35),
+        panel.grid.minor = element_blank(),
+        legend.title = element_blank(),
+        legend.text = element_text(size = 9))
+
+box_theme <- theme_classic(base_size = 10) +
+  theme(legend.position = "none",
+        strip.background = element_blank(),
+        strip.text = element_text(size = 10, face = "bold", color = "black"),
+        axis.title.y = element_text(size = 11, face = "bold", color = "black"),
+        axis.text.x = element_text(size = 8, face = "bold", color = "black", angle = 45, hjust = 1),
+        axis.text.y = element_text(size = 9, color = "black"),
+        axis.line = element_line(linewidth = 0.9, color = "black"),
+        axis.ticks = element_line(linewidth = 0.9, color = "black"),
+        panel.spacing = unit(0.75, "lines"),
+        plot.margin = margin(8, 8, 12, 8))
+
+dot_theme <- theme_bw(base_size = 10) +
+  theme(panel.grid = element_blank(),
+        axis.text.x = element_text(size = 10, angle = 45, hjust = 1, face = "bold", color = "black"),
+        axis.text.y = element_text(size = 7, face = "bold", color = "black"),
+        axis.title.x = element_text(size = 11, face = "bold", color = "black"),
+        strip.background = element_rect(fill = "grey95", color = "black", linewidth = 0.5),
+        strip.text.y = element_text(size = 9, face = "bold", color = "black", angle = 0),
+        legend.title = element_text(size = 9, face = "bold"),
+        legend.text = element_text(size = 8),
+        legend.key.size = unit(0.35, "cm"))
+
+# AddModuleScore for each gene set, recording which genes were found
+add_module_scores <- function(object, modules, prefix, table_dir) {
+  modules <- lapply(modules, function(g) unique(g[!is.na(g) & g != ""]))
+  present <- lapply(modules, intersect, rownames(object))
+
+  retention <- tibble(Module = names(modules),
+                      n_input = lengths(modules),
+                      n_present = lengths(present),
+                      missing = map_chr(names(modules), ~ paste(setdiff(modules[[.x]], present[[.x]]),
+                                                                collapse = ";")))
+  write_csv(retention, file.path(table_dir, paste0(prefix, "_gene_retention.csv")))
+
+  present <- present[lengths(present) > 0]
+  for (m in names(present)) {
+    object <- AddModuleScore(object, features = list(present[[m]]),
+                             name = paste0(prefix, "_", m, "_Score"))
+  }
+  list(object = object, features = paste0(prefix, "_", names(present), "_Score1"))
+}
+
+score_umap <- function(object, feature, title, limits = c(0, 1), coord = NULL) {
+  p <- FeaturePlot(object, features = feature, reduction = "umap", order = TRUE,
+                   pt.size = 1.2, min.cutoff = limits[1], max.cutoff = limits[2]) +
+    ggtitle(title) +
+    scale_color_distiller(palette = "RdBu", direction = -1, limits = limits,
+                          breaks = seq(limits[1], limits[2], length.out = 3),
+                          oob = scales::squish) +
+    umap_theme
+  if (!is.null(coord)) p <- p + coord
+  p
+}
+
+short_state <- function(x) {
+  factor(recode(as.character(x), "Gpnmb+Spp1+Cd9" = "Gpnmb+\nSpp1+Cd9", "Nusap+Ki67" = "Nusap+\nKi67"),
+         levels = c("Spic", "Cd163", "Gpnmb+\nSpp1+Cd9", "Nusap+\nKi67"))
+}
+```
+
+## Load SCP1366
+
+The Seurat object is built from `sc_rna_data.mtx` as downloaded from the
+portal, with the portal's cell annotations added as metadata.
+
+```{r load}
+expr <- readMM(scp1366_matrix)
+rownames(expr) <- read.table(scp1366_genes, header = FALSE)$V1
+colnames(expr) <- read.table(scp1366_cells, header = FALSE)$V1
+
+chp <- CreateSeuratObject(counts = expr, project = "scrna")
+chp[["percent.mt"]] <- PercentageFeatureSet(chp, pattern = "^mt.")
+chp <- AddMetaData(chp, metadata = read.csv(scp1366_meta, header = TRUE, row.names = 1))
+
+# Remove the three libraries with high mitochondrial reads and the 10x v1 libraries
+chp <- subset(chp, idents = c("E.3V.V2.Rep2", "E.HCP.V2.Rep2", "E.TCP.V2.Rep2"), invert = TRUE)
+chp <- subset(chp, subset = library_preparation_protocol != "EFO_0009901")
+
+saveRDS(chp, file.path(processed_dir, "scp1366_chp_filtered.rds"))
+chp
+```
+
+## Re-cluster macrophages
+
+```{r cluster}
+macs <- subset(chp, subset = cell_type_subset__ontology_label == "Macrophage")
+DefaultAssay(macs) <- "RNA"
+
+macs <- FindVariableFeatures(macs, selection.method = "vst", nfeatures = 2000)
+macs <- NormalizeData(macs, normalization.method = "LogNormalize")
+macs <- ScaleData(macs)
+macs <- RunPCA(macs, features = VariableFeatures(macs))
+
+save_panel(ElbowPlot(macs), figS2_dir, "ElbowPlot", 5.5, 4)
+
+# PCs 1-19 (elbow and JackStraw)
+macs <- FindNeighbors(macs, dims = 1:19)
+macs <- FindClusters(macs)
+
+macs <- JackStraw(macs, num.replicate = 100)
+macs <- ScoreJackStraw(macs, dims = 1:20)
+save_panel(JackStrawPlot(macs, dims = 1:20), figS2_dir, "JackStraw", 7, 5)
+
+macs <- RunUMAP(macs, dims = 1:19)
+
+markers <- FindAllMarkers(macs, only.pos = TRUE, min.pct = 0.25, logfc.threshold = 1)
+write_csv(markers, file.path(figS2_dir, "macrophage_cluster_markers.csv"))
+
+table(Idents(macs))
+```
+
+```{r name-states}
+state_names <- c(`0` = "Cd163", `1` = "Spic", `2` = "Gpnmb+Spp1+Cd9", `3` = "Nusap+Ki67")
+macs <- RenameIdents(macs, state_names)
+macs$mac_cluster <- factor(as.character(Idents(macs)), levels = state_levels)
+Idents(macs) <- macs$mac_cluster
+
+# Cluster numbers come from Seurat; check each name against its marker
+check <- c(Cd163 = "Cd163", Spic = "Spic", `Gpnmb+Spp1+Cd9` = "Gpnmb", `Nusap+Ki67` = "Mki67")
+avg <- as.matrix(AverageExpression(macs, features = unname(check), group.by = "mac_cluster")$RNA)
+colnames(avg) <- gsub("-", "+", colnames(avg))
+top_state <- setNames(colnames(avg)[apply(avg[check, ], 1, which.max)], names(check))
+if (!all(top_state == names(check))) stop("Cluster numbering differs from the original run; update `state_names`.")
+
+top10 <- markers %>%
+  group_by(cluster) %>%
+  filter(avg_log2FC > 1) %>%
+  slice_head(n = 10) %>%
+  ungroup()
+save_panel(DoHeatmap(macs, features = unique(top10$gene)) + NoLegend(),
+           figS2_dir, "Heatmap_top_cluster_markers", 8, 7)
+```
+
+## Macrophage states (Fig. 2e, Supp. Fig. 2h)
+
+```{r umap-states, fig.width = 7, fig.height = 6}
+p_umap <- DimPlot(macs, reduction = "umap", group.by = "mac_cluster", cols = state_cols, pt.size = 2) +
+  ggtitle(paste0("Choroid Plexus Macrophages\nn = ", format(ncol(macs), big.mark = ","))) +
+  theme_classic(base_size = 18) +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold", size = 20),
+        axis.line = element_blank(), axis.text = element_blank(),
+        axis.ticks = element_blank(), axis.title = element_blank(),
+        panel.border = element_rect(colour = "black", fill = NA, linewidth = 1.2),
+        legend.position = "none")
+p_umap <- LabelClusters(p_umap, id = "mac_cluster", fontface = "bold", size = 6)
+
+p_umap_legend <- DimPlot(macs, reduction = "umap", group.by = "mac_cluster", cols = state_cols, pt.size = 2) +
+  theme_void() +
+  guides(color = guide_legend(title = "Cluster", override.aes = list(size = 6)))
+
+save_panel(p_umap, fig2_dir, "UMAP_macrophage_states", 7, 6)
+save_panel(wrap_elements(get_legend(p_umap_legend)), fig2_dir, "UMAP_legend", 3, 4)
+p_umap
+```
+
+```{r state-percentages, fig.width = 4.2, fig.height = 5.2}
+state_counts <- macs@meta.data %>%
+  count(mac_cluster, name = "Cell_Count") %>%
+  mutate(Percentage = 100 * Cell_Count / sum(Cell_Count))
+write_csv(state_counts, file.path(figS2_dir, "macrophage_state_percentages.csv"))
+state_counts
+
+p_pct <- ggplot(state_counts, aes("Macrophages", Percentage, fill = mac_cluster)) +
+  geom_col(width = 0.55, color = "black", linewidth = 0.3) +
+  geom_text(aes(label = paste0(round(Percentage, 1), "%")),
+            position = position_stack(vjust = 0.5), size = 4, fontface = "bold") +
+  scale_fill_manual(values = state_cols, drop = FALSE) +
+  labs(x = NULL, y = "Macrophage population (%)", fill = NULL) +
+  theme_classic(base_size = 11) +
+  theme(axis.text.x = element_blank(), axis.ticks.x = element_blank(),
+        axis.title.y = element_text(face = "bold"))
+
+save_panel(p_pct, figS2_dir, "Macrophage_state_percentages", 4.2, 5.2)
+p_pct
+```
+
+## Enrichr terms by state (Fig. 2f)
+
+Marker genes for each state (`FigS2/macrophage_cluster_markers.csv`) were
+submitted to Enrichr-KG (GO Biological Process 2021, MGI Mammalian Phenotype
+Level 4 2021, KEGG 2021 Human). The exported tables are in `data/enrichr/`.
+
+```{r enrichr, fig.width = 3.2, fig.height = 4.4}
+enrichr_files <- c("Cd163" = "Enrichr-KG_Cd163.csv",
+                   "Spic" = "Enrichr-KG_Spic.csv",
+                   "Gpnmb+Spp1+Cd9" = "Enrichr-KG_Gpnmb_Spp1_Cd9.csv")
+enrichr_order <- c("Gpnmb+Spp1+Cd9", "Cd163", "Spic")
+
+top_terms <- imap_dfr(enrichr_files, ~ read_csv(file.path(enrichr_dir, .x), show_col_types = FALSE) %>%
+                        mutate(Cluster = .y)) %>%
+  mutate(Cluster = factor(Cluster, levels = enrichr_order),
+         log_q = -log10(`q-value`),
+         Term_clean = Term %>% str_replace_all("_", " ") %>%
+           str_replace_all("\\s*\\([^\\)]+\\)", "") %>% str_squish()) %>%
+  filter(is.finite(log_q)) %>%
+  group_by(Cluster) %>%
+  slice_max(log_q, n = 8, with_ties = FALSE) %>%
+  ungroup()
+write_csv(top_terms, file.path(fig2_dir, "Enrichr_top_terms_by_state.csv"))
+
+p_enrichr <- ggplot(top_terms, aes(log_q, fct_reorder(Term_clean, log_q), color = Cluster)) +
+  geom_segment(aes(x = 0, xend = log_q, yend = fct_reorder(Term_clean, log_q)),
+               linewidth = 0.35, alpha = 0.5) +
+  geom_point(size = 1.6) +
+  facet_wrap(~ Cluster, scales = "free_y", ncol = 1) +
+  scale_color_manual(values = state_cols[enrichr_order], drop = FALSE) +
+  labs(x = expression(-log[10]("adjusted q-value")), y = NULL) +
+  theme_classic(base_size = 7) +
+  theme(strip.text = element_text(size = 7, face = "bold"),
+        strip.background = element_rect(fill = "grey96", color = "black", linewidth = 0.3),
+        axis.text.y = element_text(size = 5, face = "bold", lineheight = 0.85),
+        axis.text.x = element_text(size = 5),
+        axis.title.x = element_text(size = 5, face = "bold"),
+        panel.spacing = unit(0.12, "lines"),
+        panel.border = element_rect(color = "black", fill = NA, linewidth = 0.35),
+        plot.margin = margin(0.5, 0.5, 0.5, 0.5),
+        legend.position = "none")
+
+save_panel(p_enrichr, fig2_dir, "Enrichr_terms_by_state", 3.2, 4.4)
+p_enrichr
+```
+
+## Published ChP macrophage subsets (Supp. Fig. 2)
+
+```{r du-vanhove, fig.width = 8, fig.height = 8.5}
+ref_genes <- imap_dfr(choroid_ref_sets, ~ tibble(gene = .x, Subset = .y)) %>%
+  filter(gene %in% rownames(macs)) %>%
+  mutate(Subset = factor(Subset, levels = names(choroid_ref_sets)),
+         Subset_label = factor(choroid_ref_labels[as.character(Subset)], levels = choroid_ref_labels),
+         row_id = paste0(gene, "__", Subset))
+
+ref_dot <- DotPlot(macs, features = unique(ref_genes$gene), assay = "RNA")$data %>%
+  inner_join(ref_genes, by = c("features.plot" = "gene"), relationship = "many-to-many") %>%
+  mutate(id = factor(id, levels = state_levels))
+
+# Within each subset, order genes by their highest scaled expression
+row_order <- ref_dot %>%
+  group_by(Subset, row_id) %>%
+  summarise(max_exp = max(avg.exp.scaled), mean_exp = mean(avg.exp.scaled), .groups = "drop") %>%
+  arrange(Subset, desc(max_exp), desc(mean_exp)) %>%
+  pull(row_id)
+ref_dot$row_id <- factor(ref_dot$row_id, levels = row_order)
+write_csv(ref_dot, file.path(figS2_dir, "Du_VanHove_dotplot_data.csv"))
+
+p_ref <- ggplot(ref_dot, aes(id, row_id)) +
+  geom_point(aes(size = pct.exp, color = avg.exp.scaled)) +
+  scale_y_discrete(labels = function(x) sub("__.*$", "", x)) +
+  scale_color_distiller(palette = "RdBu", direction = -1, name = "Avg. exp.\nscaled") +
+  scale_size(range = c(0, 5.5), name = "% expressing") +
+  facet_grid(Subset_label ~ ., scales = "free_y", space = "free_y") +
+  labs(x = "Macrophage state", y = NULL) +
+  dot_theme
+
+save_panel(p_ref, figS2_dir, "Du_VanHove_dotplot", 8, 8.5)
+p_ref
+```
+
+## CellChat: support cells to macrophage states (Fig. 2j, k)
+
+```{r cellchat}
+support <- subset(chp, subset = cell_type__ontology_label %in% names(support_cols))
+macs$cell_group <- as.character(macs$mac_cluster)
+support$cell_group <- as.character(support$cell_type__ontology_label)
+
+merged <- CreateSeuratObject(
+  counts = cbind(LayerData(macs, layer = "counts"), LayerData(support, layer = "counts")),
+  meta.data = rbind(macs@meta.data[, "cell_group", drop = FALSE],
+                    support@meta.data[, "cell_group", drop = FALSE]),
+  project = "scrna_cellchat"
+)
+merged <- NormalizeData(merged, normalization.method = "LogNormalize")
+
+cellchat <- createCellChat(object = LayerData(merged, layer = "data"),
+                           meta = merged@meta.data, group.by = "cell_group")
+cellchat@DB <- CellChatDB.mouse
+cellchat <- subsetData(cellchat)
+cellchat <- identifyOverExpressedGenes(cellchat)
+cellchat <- identifyOverExpressedInteractions(cellchat)
+cellchat <- computeCommunProb(cellchat, type = "triMean")
+cellchat <- filterCommunication(cellchat, min.cells = 10)
+cellchat <- computeCommunProbPathway(cellchat)
+cellchat <- aggregateNet(cellchat)
+cellchat <- netAnalysis_computeCentrality(cellchat, slot.name = "netP")
+cellchat@idents <- factor(cellchat@idents, levels = c(state_levels, names(support_cols)))
+
+saveRDS(cellchat, file.path(processed_dir, "cellchat_support_macrophages.rds"))
+```
+
+```{r cellchat-pathways, fig.width = 5.8, fig.height = 3.8}
+support_to_macs <- subsetCommunication(cellchat, slot.name = "netP") %>%
+  filter(source %in% names(support_cols), target %in% state_levels) %>%
+  group_by(source, target, pathway_name) %>%
+  summarise(interaction_strength = sum(prob, na.rm = TRUE), n_pairs = n(), .groups = "drop")
+write_csv(support_to_macs, file.path(fig2_dir, "CellChat_support_to_macrophage_all_pathways.csv"))
+
+pathways_shown <- c("COLLAGEN", "LAMININ", "APP", "APOE", "GALECTIN", "MIF", "MK", "PTN",
+                    "THBS", "TGFb", "GAS", "FN1", "SEMA3", "CCL", "IGFBP", "CHEMERIN", "SPP1")
+
+pathway_df <- support_to_macs %>%
+  filter(pathway_name %in% pathways_shown) %>%
+  mutate(pathway_name = fct_reorder(pathway_name, interaction_strength, .fun = sum, .desc = TRUE),
+         source = factor(source, levels = names(support_cols)),
+         target = factor(target, levels = state_levels))
+
+p_pathways <- ggplot(pathway_df, aes(source, pathway_name)) +
+  geom_point(aes(size = n_pairs, fill = interaction_strength), shape = 21, color = "black", stroke = 0.2) +
+  facet_wrap(~ target, nrow = 1) +
+  scale_fill_gradientn(colours = c("#ffffcc", "#a1dab4", "#41b6c4", "#2c7fb8", "#253494")) +
+  scale_size_continuous(range = c(1, 5)) +
+  labs(x = NULL, y = NULL, fill = "Interaction\nstrength", size = "Ligand-receptor\npairs",
+       title = "Support to macrophage ligand-receptor interactions") +
+  theme_classic(base_size = 8) +
+  theme(strip.background = element_rect(fill = "grey96", color = "black", linewidth = 0.3),
+        strip.text = element_text(size = 8, face = "bold"),
+        axis.text.x = element_text(size = 7, angle = 45, hjust = 1),
+        axis.text.y = element_text(size = 7, face = "bold"),
+        legend.title = element_text(size = 7, face = "bold"),
+        legend.text = element_text(size = 6),
+        panel.border = element_rect(color = "black", fill = NA, linewidth = 0.3),
+        panel.spacing = unit(0.15, "lines"),
+        plot.margin = margin(2, 2, 2, 2))
+
+save_panel(p_pathways, fig2_dir, "CellChat_support_to_macrophage_pathways", 5.8, 3.8)
+p_pathways
+```
+
+```{r cellchat-roles, fig.width = 5.5, fig.height = 3}
+group_cols <- c(state_cols, support_cols)
+
+p_roles <- netAnalysis_signalingRole_scatter(cellchat) +
+  scale_color_manual(values = group_cols, drop = FALSE) +
+  scale_fill_manual(values = group_cols, drop = FALSE) +
+  labs(x = "Outgoing interaction strength", y = "Incoming interaction strength") +
+  theme_classic(base_size = 8) +
+  theme(plot.title = element_blank(),
+        axis.title = element_text(size = 8, face = "bold"),
+        axis.text = element_text(size = 7, color = "black"),
+        legend.title = element_text(size = 7, face = "bold"),
+        legend.text = element_text(size = 6),
+        legend.key.size = unit(0.25, "cm"),
+        panel.border = element_rect(color = "black", fill = NA, linewidth = 0.4))
+
+# Light halo behind the point labels
+if (length(p_roles$layers) >= 2) {
+  p_roles$layers[[2]]$aes_params$bg.colour <- scales::alpha("white", 0.7)
+  p_roles$layers[[2]]$aes_params$bg.r <- 0.12
+}
+
+save_panel(p_roles, fig2_dir, "CellChat_signaling_role", 5.5, 3)
+p_roles
+```
+
+## Brain macrophage signatures (Fig. 5b, Supp. Fig. 5a, b)
+
+```{r module-scores-main, fig.width = 18, fig.height = 4}
+main_modules <- list(Microglia = microglia_genes, BAM = bam_genes, Hammond_YAM_ATM = hammond_yam_atm)
+res_main <- add_module_scores(macs, main_modules, "Main", fig5_dir)
+macs <- res_main$object
+
+# Same axis limits on every UMAP panel
+emb <- Embeddings(macs, "umap")
+pad <- function(r) r + c(-1, 1) * diff(r) * 0.05
+shared_coord <- coord_cartesian(xlim = pad(range(emb[, 1])), ylim = pad(range(emb[, 2])), expand = FALSE)
+
+fig_labels <- c("Spic" = "Spic", "Cd163" = "Cd163\n(stromal)",
+                "Gpnmb+Spp1+Cd9" = "Cd9+Spp1+Gpnmb\n(epiplexus)", "Nusap+Ki67" = "Nusap+Ki67")
+macs$Fig_label <- factor(unname(fig_labels[as.character(macs$mac_cluster)]), levels = unname(fig_labels))
+fig_label_cols <- setNames(unname(state_cols[names(fig_labels)]), unname(fig_labels))
+
+p_states <- DimPlot(macs, reduction = "umap", group.by = "Fig_label", cols = fig_label_cols,
+                    pt.size = 1.2, shuffle = TRUE, label = TRUE, label.size = 3, label.box = TRUE) +
+  ggtitle("Macrophage states") + umap_theme + shared_coord + NoLegend()
+
+p_main <- p_states |
+  score_umap(macs, "Main_BAM_Score1", "BAM", coord = shared_coord) |
+  score_umap(macs, "Main_Microglia_Score1", "Microglia", coord = shared_coord) |
+  score_umap(macs, "Main_Hammond_YAM_ATM_Score1", "YAM/ATM", coord = shared_coord)
+
+save_panel(p_main, fig5_dir, "UMAP_states_BAM_Microglia_YAM_ATM", 18, 4)
+save_panel(p_states, figS5_dir, "UMAP_states", 9, 8)
+p_main
+```
+
+```{r module-scores-expanded, fig.width = 14, fig.height = 7}
+expanded_modules <- list(
+  Microglia = microglia_genes,
+  BAM = bam_genes,
+  Silvin_DAM_YAM_overlap = silvin_dam_yam_overlap,
+  Hammond_YAM_ATM = hammond_yam_atm,
+  Hammond_DAM_ATM_YAM_overlap = hammond_dam_atm_yam_overlap,
+  Hammond_unique_DAM = hammond_unique_dam
+)
+expanded_labels <- c(Microglia = "Microglia", BAM = "BAM",
+                     Silvin_DAM_YAM_overlap = "Silvin DAM/YAM overlap",
+                     Hammond_YAM_ATM = "Hammond YAM/ATM",
+                     Hammond_DAM_ATM_YAM_overlap = "Hammond DAM/ATM-YAM overlap",
+                     Hammond_unique_DAM = "Hammond unique DAM")
+
+res_exp <- add_module_scores(macs, expanded_modules, "Expanded", figS5_dir)
+macs <- res_exp$object
+exp_features <- setNames(paste0("Expanded_", names(expanded_labels), "_Score1"), expanded_labels)
+exp_features <- exp_features[exp_features %in% res_exp$features]
+
+p_expanded <- wrap_plots(imap(exp_features, ~ score_umap(macs, .x, .y, coord = shared_coord)), ncol = 3)
+save_panel(p_expanded, figS5_dir, "UMAP_Hammond_Silvin_modules", 14, 7)
+p_expanded
+```
+
+```{r module-boxplots, fig.width = 12.5, fig.height = 6.2}
+module_long <- macs@meta.data %>%
+  as_tibble(rownames = "cell") %>%
+  dplyr::select(cell, mac_cluster, all_of(unname(exp_features))) %>%
+  pivot_longer(-c(cell, mac_cluster), names_to = "feature", values_to = "Score") %>%
+  mutate(Module = factor(names(exp_features)[match(feature, exp_features)], levels = names(exp_features)),
+         state_short = short_state(mac_cluster))
+write_csv(module_long, file.path(figS5_dir, "module_scores_by_cell.csv"))
+
+p_box <- ggplot(module_long, aes(state_short, Score, fill = mac_cluster)) +
+  geom_boxplot(width = 0.55, outlier.shape = NA, color = "black", linewidth = 0.75, alpha = 0.95) +
+  geom_jitter(width = 0.10, size = 0.8, shape = 16, alpha = 0.22) +
+  facet_wrap(~ Module, scales = "free_y", nrow = 2) +
+  scale_fill_manual(values = state_cols) +
+  labs(x = NULL, y = "Module score") +
+  box_theme
+save_panel(p_box, figS5_dir, "Module_score_boxplots", 12.5, 6.2)
+
+module_kw <- module_long %>%
+  group_by(Module) %>%
+  kruskal_test(Score ~ mac_cluster) %>%
+  ungroup() %>%
+  mutate(p_adj = p.adjust(p, method = "BH"))
+module_pairwise <- module_long %>%
+  group_by(Module) %>%
+  pairwise_wilcox_test(Score ~ mac_cluster, p.adjust.method = "BH") %>%
+  ungroup()
+write_csv(module_kw, file.path(figS5_dir, "module_score_kruskal.csv"))
+write_csv(module_pairwise, file.path(figS5_dir, "module_score_pairwise_wilcox.csv"))
+
+p_box
+module_kw
+```
+
+## Peritoneal and recruited references (Supp. Fig. 5c)
+
+```{r lpm-spm, fig.width = 11, fig.height = 3.8}
+fluid_modules <- list(LPM = lpm_genes, SPM = spm_genes, Monocyte = monocyte_genes)
+res_fluid <- add_module_scores(macs, fluid_modules, "Fluid", figS5_dir)
+macs <- res_fluid$object
+fluid_features <- setNames(paste0("Fluid_", names(fluid_modules), "_Score1"), names(fluid_modules))
+
+p_fluid_umap <- wrap_plots(imap(fluid_features, ~ score_umap(macs, .x, .y, limits = c(0, 0.6),
+                                                              coord = shared_coord)), ncol = 3)
+save_panel(p_fluid_umap, figS5_dir, "UMAP_LPM_SPM_Monocyte", 11, 3.8)
+p_fluid_umap
+```
+
+```{r lpm-spm-boxplots, fig.width = 7.5, fig.height = 4.2}
+fluid_long <- macs@meta.data %>%
+  as_tibble(rownames = "cell") %>%
+  dplyr::select(cell, mac_cluster, all_of(unname(fluid_features))) %>%
+  pivot_longer(-c(cell, mac_cluster), names_to = "feature", values_to = "Score") %>%
+  mutate(Module = factor(names(fluid_features)[match(feature, fluid_features)], levels = names(fluid_features)),
+         state_short = short_state(mac_cluster))
+write_csv(fluid_long, file.path(figS5_dir, "LPM_SPM_Monocyte_scores_by_cell.csv"))
+
+p_fluid_box <- ggplot(fluid_long, aes(state_short, Score, fill = mac_cluster)) +
+  geom_boxplot(width = 0.55, outlier.shape = NA, color = "black", linewidth = 0.75, alpha = 0.95) +
+  geom_jitter(width = 0.10, size = 0.8, shape = 16, alpha = 0.22) +
+  facet_wrap(~ Module, scales = "free_y", nrow = 1) +
+  scale_fill_manual(values = state_cols, drop = FALSE) +
+  labs(x = NULL, y = "Module score") +
+  box_theme
+save_panel(p_fluid_box, figS5_dir, "LPM_SPM_Monocyte_boxplots", 7.5, 4.2)
+
+fluid_kw <- fluid_long %>%
+  group_by(Module) %>%
+  kruskal_test(Score ~ mac_cluster) %>%
+  ungroup() %>%
+  mutate(p_adj = p.adjust(p, method = "BH"))
+fluid_pairwise <- fluid_long %>%
+  group_by(Module) %>%
+  pairwise_wilcox_test(Score ~ mac_cluster, p.adjust.method = "BH") %>%
+  ungroup()
+write_csv(fluid_kw, file.path(figS5_dir, "LPM_SPM_Monocyte_kruskal.csv"))
+write_csv(fluid_pairwise, file.path(figS5_dir, "LPM_SPM_Monocyte_pairwise_wilcox.csv"))
+
+p_fluid_box
+fluid_kw
+```
+
+## Signature gene dot plot (Supp. Fig. 5d)
+
+```{r signature-dotplot, fig.width = 8, fig.height = 13}
+dot_modules <- list(
+  "Microglia" = microglia_genes,
+  "BAM" = bam_genes,
+  "YAM core" = yam_genes,
+  "Silvin DAM/YAM overlap" = silvin_dam_yam_overlap,
+  "Hammond YAM/ATM selected" = hammond_yam_atm_selected,
+  "Hammond DAM/ATM-YAM overlap" = hammond_dam_atm_yam_overlap,
+  "Hammond unique DAM" = hammond_unique_dam,
+  "LPM" = lpm_genes,
+  "SPM" = spm_genes,
+  "Monocyte" = monocyte_genes
+)
+dot_genes <- stack(lapply(dot_modules, intersect, rownames(macs))) %>%
+  rename(features.plot = values, Module = ind) %>%
+  mutate(Module = factor(Module, levels = names(dot_modules)))
+
+# Genes that belong to several modules are shown in each of them
+dot_data <- DotPlot(macs, features = unique(dot_genes$features.plot), assay = "RNA")$data %>%
+  left_join(dot_genes, by = "features.plot", relationship = "many-to-many") %>%
+  filter(!is.na(Module)) %>%
+  mutate(id = factor(id, levels = state_levels))
+
+gene_order <- dot_data %>%
+  group_by(Module, features.plot) %>%
+  summarise(max_exp = max(avg.exp.scaled), mean_exp = mean(avg.exp.scaled), .groups = "drop") %>%
+  arrange(Module, desc(max_exp), desc(mean_exp)) %>%
+  pull(features.plot)
+dot_data$features.plot <- factor(dot_data$features.plot, levels = unique(gene_order))
+write_csv(dot_data, file.path(figS5_dir, "Signature_dotplot_data.csv"))
+
+p_sig <- ggplot(dot_data, aes(id, features.plot)) +
+  geom_point(aes(size = pct.exp, color = avg.exp.scaled)) +
+  scale_color_distiller(palette = "RdBu", direction = -1, name = "Avg. exp.\nscaled") +
+  scale_size(range = c(0, 5.5), name = "% expressing") +
+  facet_grid(Module ~ ., scales = "free_y", space = "free_y") +
+  labs(x = "Macrophage state", y = NULL) +
+  dot_theme
+
+save_panel(p_sig, figS5_dir, "Signature_dotplot", 8, 13)
+p_sig
+```
+
+```{r save}
+write_csv(tibble(cell = colnames(macs), state = macs$mac_cluster),
+          file.path(processed_dir, "macrophage_states.csv"))
+saveRDS(macs, file.path(processed_dir, "macrophages_states.rds"))
+```
+
+```{r session}
+sessionInfo()
+```

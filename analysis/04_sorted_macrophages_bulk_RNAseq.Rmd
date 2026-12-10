@@ -1,0 +1,339 @@
+---
+title: "Sorted epiplexus vs stromal ChP macrophages, bulk RNA-seq (P7)"
+author: "Christine Hehnly"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+---
+
+At P7, intraventricular (Dextran-647) and intravascular (Dextran-Texas Red)
+labels were used to sort epiplexus and stromal ChP macrophages. Libraries were
+Lexogen 3' mRNA-seq, aligned with STAR and counted with featureCounts.
+
+| Panel | Output (`results/04_sorted_bulk/`) |
+|---|---|
+| Fig. 2d | `Fig2/Heatmap_epiplexus_stromal_markers` |
+| Fig. 5a | `Fig5/Module_scores_BAM_Microglia_YAM` |
+| Supp. Fig. 2 | `FigS2/PCA`, `FigS2/Heatmap_top50_DEGs`, `FigS2/Reactome_GSEA`, `FigS2/Heatmap_Du_VanHove_genes` |
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+```{r libraries}
+library(here)
+source(here("R", "paths.R"))
+source(here("R", "plot_theme.R"))
+source(here("R", "gene_sets.R"))
+
+library(tidyverse)
+library(DESeq2)
+library(pheatmap)
+library(cowplot)
+library(rstatix)
+library(clusterProfiler)
+library(ReactomePA)
+library(org.Mm.eg.db)
+
+fig2_dir  <- make_out_dir("04_sorted_bulk", "Fig2")
+fig5_dir  <- make_out_dir("04_sorted_bulk", "Fig5")
+figS2_dir <- make_out_dir("04_sorted_bulk", "FigS2")
+stats_dir <- make_out_dir("04_sorted_bulk", "stats")
+```
+
+## Counts
+
+```{r load}
+counts <- read.delim(sorted_counts_file, header = TRUE, sep = "\t") %>%
+  column_to_rownames("Geneid")
+colnames(counts) <- sub("^MLS(\\d+)_.*$", "MLS\\1", colnames(counts))
+counts <- counts[, grepl("^MLS", colnames(counts))]
+
+# MLS0043 (P7 epiplexus) failed library QC; Xist and Ddx3y are sex-linked
+counts <- counts[!rownames(counts) %in% c("Xist", "Ddx3y"), colnames(counts) != "MLS0043"]
+
+# A few very long genes (e.g. Dst, Neb, Ttn) are read as NA rows from this file
+counts <- na.omit(counts)
+
+samples <- read.csv(sorted_sample_file) %>%
+  filter(Sample_Def == "P7", MLS_ID %in% colnames(counts)) %>%
+  mutate(Sample_Type = factor(Sample_Type, levels = c("Epiplexus", "Stromal")))
+rownames(samples) <- samples$MLS_ID
+counts <- counts[, samples$MLS_ID]
+stopifnot(all(colnames(counts) == samples$MLS_ID))
+samples
+```
+
+## Differential expression
+
+```{r deseq}
+dds <- DESeqDataSetFromMatrix(countData = round(counts), colData = samples, design = ~ Sample_Type)
+
+# At least 2 reads in at least 3 samples (smallest group)
+dds <- dds[rowSums(counts(dds) >= 2) >= 3, ]
+dds <- DESeq(dds)
+rld <- rlog(dds, blind = FALSE)
+
+res <- results(dds, contrast = c("Sample_Type", "Stromal", "Epiplexus"), alpha = 0.05)
+summary(res, alpha = 0.05)
+
+res_df <- as.data.frame(res) %>% rownames_to_column("gene") %>% arrange(padj)
+write_csv(res_df, file.path(stats_dir, "DESeq2_P7_Stromal_vs_Epiplexus.csv"))
+saveRDS(dds, file.path(processed_dir, "sorted_P7_dds.rds"))
+```
+
+```{r pca, fig.width = 4.5, fig.height = 4}
+pca <- plotPCA(rld, intgroup = "Sample_Type", returnData = TRUE)
+pct <- round(100 * attr(pca, "percentVar"))
+
+p_pca <- ggplot(pca, aes(PC1, PC2, color = Sample_Type)) +
+  geom_point(size = 4, alpha = 0.9) +
+  scale_color_manual(values = population_cols, name = NULL) +
+  labs(x = paste0("PC1: ", pct[1], "% variance"), y = paste0("PC2: ", pct[2], "% variance")) +
+  coord_fixed() +
+  theme_classic(base_size = 16) +
+  theme(axis.title = element_text(face = "bold"), axis.text = element_text(color = "black"))
+
+save_panel(p_pca, figS2_dir, "PCA", 4.5, 4)
+p_pca
+```
+
+## Epiplexus and stromal markers (Fig. 2d)
+
+```{r marker-heatmap, fig.width = 4.2, fig.height = 5.2}
+markers <- c("Spic", "Pf4", "Slc40a1", "Cd9", "Spp1", "Csf1", "Gpnmb", "Cxcl10", "Cd163", "Marco")
+setdiff(markers, rownames(rld))
+
+mat <- row_z(assay(rld)[intersect(markers, rownames(rld)), , drop = FALSE])
+ann <- data.frame(Population = rld$Sample_Type, row.names = colnames(rld))
+
+ph_markers <- pheatmap(mat,
+                       color = heat_cols, breaks = heat_breaks,
+                       cluster_rows = TRUE, cluster_cols = TRUE,
+                       annotation_col = ann, annotation_colors = list(Population = population_cols),
+                       annotation_names_col = FALSE, annotation_legend = FALSE,
+                       show_colnames = FALSE, fontsize_row = 12, fontsize = 11,
+                       border_color = NA, silent = TRUE)
+
+save_grob(ph_markers$gtable, fig2_dir, "Heatmap_epiplexus_stromal_markers", 4.2, 5.2)
+grid::grid.draw(ph_markers$gtable)
+```
+
+```{r top-deg-heatmap, fig.width = 5, fig.height = 7}
+top50 <- res_df %>%
+  filter(!is.na(padj), padj < 0.05, abs(log2FoldChange) >= 1) %>%
+  slice_min(padj, n = 50, with_ties = FALSE) %>%
+  pull(gene)
+
+ph_deg <- pheatmap(row_z(assay(rld)[top50, , drop = FALSE]),
+                   color = heat_cols, breaks = heat_breaks,
+                   cluster_rows = TRUE, cluster_cols = TRUE,
+                   annotation_col = ann, annotation_colors = list(Population = population_cols),
+                   annotation_legend = FALSE, legend = FALSE,
+                   show_colnames = FALSE, fontsize_row = 7, fontsize = 10,
+                   border_color = NA, silent = TRUE)
+
+save_grob(ph_deg$gtable, figS2_dir, "Heatmap_top50_DEGs", 5, 7)
+grid::grid.draw(ph_deg$gtable)
+```
+
+## Reactome enrichment
+
+```{r reactome}
+to_entrez <- function(genes) {
+  unique(na.omit(AnnotationDbi::mapIds(org.Mm.eg.db, keys = genes, column = "ENTREZID",
+                                       keytype = "SYMBOL", multiVals = "first")))
+}
+
+res_clean <- res_df %>% filter(!is.na(padj), !is.na(log2FoldChange))
+stromal_high   <- res_clean %>% filter(padj < 0.05, log2FoldChange > 1) %>% pull(gene)
+epiplexus_high <- res_clean %>% filter(padj < 0.05, log2FoldChange < -1) %>% pull(gene)
+
+reactome_stromal   <- enrichPathway(to_entrez(stromal_high), organism = "mouse", pvalueCutoff = 0.1, readable = TRUE)
+reactome_epiplexus <- enrichPathway(to_entrez(epiplexus_high), organism = "mouse", pvalueCutoff = 0.1, readable = TRUE)
+write_csv(as.data.frame(reactome_stromal), file.path(stats_dir, "Reactome_stromal_high.csv"))
+write_csv(as.data.frame(reactome_epiplexus), file.path(stats_dir, "Reactome_epiplexus_high.csv"))
+
+save_panel(dotplot(reactome_stromal, showCategory = 12) + ggtitle("Reactome: Stromal-high genes") +
+             theme_classic(base_size = 14), figS2_dir, "Reactome_stromal_high", 7, 5)
+save_panel(dotplot(reactome_epiplexus, showCategory = 12) + ggtitle("Reactome: Epiplexus-high genes") +
+             theme_classic(base_size = 14), figS2_dir, "Reactome_epiplexus_high", 7, 5)
+```
+
+```{r reactome-gsea, fig.width = 10, fig.height = 7}
+ranked <- sort(setNames(res_clean$log2FoldChange, res_clean$gene), decreasing = TRUE)
+entrez <- AnnotationDbi::mapIds(org.Mm.eg.db, keys = names(ranked), column = "ENTREZID",
+                                keytype = "SYMBOL", multiVals = "first")
+ranked_entrez <- ranked[!is.na(entrez)]
+names(ranked_entrez) <- entrez[!is.na(entrez)]
+
+set.seed(123)
+gsea_reactome <- gsePathway(geneList = sort(ranked_entrez, decreasing = TRUE), organism = "mouse",
+                            pvalueCutoff = 0.25, pAdjustMethod = "BH", verbose = FALSE)
+write_csv(as.data.frame(gsea_reactome), file.path(stats_dir, "Reactome_GSEA.csv"))
+
+gsea_top <- as.data.frame(gsea_reactome) %>%
+  filter(!is.na(p.adjust)) %>%
+  mutate(Direction = ifelse(NES > 0, "Stromal", "Epiplexus"),
+         Description = str_wrap(Description, width = 38)) %>%
+  group_by(Direction) %>%
+  slice_min(p.adjust, n = 12, with_ties = FALSE) %>%
+  ungroup()
+
+p_gsea <- ggplot(gsea_top, aes(abs(NES), fct_reorder(Description, abs(NES)), size = setSize, color = p.adjust)) +
+  geom_point(alpha = 0.9) +
+  facet_grid(. ~ Direction, scales = "free_y") +
+  scale_color_viridis_c(option = "plasma", direction = -1, name = "Adjusted P") +
+  scale_size_continuous(range = c(2.5, 7), name = "Gene set size") +
+  labs(x = "|NES|", y = NULL, title = "Reactome GSEA") +
+  theme_classic(base_size = 10) +
+  theme(strip.text = element_text(face = "bold", size = 12),
+        axis.text.y = element_text(size = 8),
+        plot.title = element_text(face = "bold", hjust = 0.5))
+
+save_panel(p_gsea, figS2_dir, "Reactome_GSEA", 10, 7)
+p_gsea
+```
+
+## Brain macrophage signatures (Fig. 5a)
+
+Module score per sample = mean VST expression (`vst(dds, blind = FALSE)`) of the genes in each set.
+Epiplexus and stromal samples are compared with a Kruskal-Wallis test; the
+unadjusted p-value is shown on the plot. Welch's t-test and Wilcoxon results
+are also written to `stats/`.
+
+```{r module-scores}
+# Fig. 5a: BAM core, microglia and YAM core signatures; score = mean VST expression
+bulk_sets <- list(BAMcore = bam_genes, Microglia = microglia_genes, YAMs = yam_genes)
+
+expr <- assay(rld)  # rlog, used by the reference heatmap further down
+expr_vst <- assay(vst(dds, blind = FALSE))
+module_score <- function(genes) colMeans(expr_vst[intersect(genes, rownames(expr_vst)), , drop = FALSE])
+
+write_csv(tibble(Module = names(bulk_sets),
+                 n_input = lengths(bulk_sets),
+                 n_present = map_int(bulk_sets, ~ sum(.x %in% rownames(expr_vst)))),
+          file.path(stats_dir, "Module_gene_retention.csv"))
+
+scores <- as.data.frame(sapply(bulk_sets, module_score)) %>%
+  rownames_to_column("Sample") %>%
+  mutate(Sample_Type = rld$Sample_Type) %>%
+  pivot_longer(names(bulk_sets), names_to = "Module", values_to = "Score") %>%
+  mutate(Module = factor(Module, levels = names(bulk_sets)))
+write_csv(scores, file.path(stats_dir, "Module_scores_by_sample.csv"))
+
+welch <- scores %>%
+  group_by(Module) %>%
+  t_test(Score ~ Sample_Type, var.equal = FALSE, detailed = TRUE) %>%
+  ungroup() %>%
+  mutate(p_adj_BH = p.adjust(p, method = "BH"))
+kw <- scores %>%
+  group_by(Module) %>%
+  kruskal_test(Score ~ Sample_Type) %>%
+  ungroup() %>%
+  mutate(p_adj_BH = p.adjust(p, method = "BH"))
+wilcox <- scores %>%
+  group_by(Module) %>%
+  wilcox_test(Score ~ Sample_Type, exact = FALSE) %>%
+  ungroup() %>%
+  mutate(p_adj_BH = p.adjust(p, method = "BH"))
+summary_stats <- scores %>%
+  group_by(Module, Sample_Type) %>%
+  summarise(n = n(), mean = mean(Score), median = median(Score), sd = sd(Score),
+            sem = sd / sqrt(n), .groups = "drop")
+
+write_csv(welch, file.path(stats_dir, "Module_scores_welch_ttest.csv"))
+write_csv(kw, file.path(stats_dir, "Module_scores_kruskal.csv"))
+write_csv(wilcox, file.path(stats_dir, "Module_scores_wilcoxon.csv"))
+write_csv(summary_stats, file.path(stats_dir, "Module_scores_summary.csv"))
+kw
+```
+
+```{r module-plot, fig.width = 6.5, fig.height = 4.2}
+plot_test <- kw  # test shown on the plot
+
+signif_label <- function(p) {
+  case_when(p < 0.0001 ~ "****", p < 0.001 ~ "***", p < 0.01 ~ "**", p < 0.05 ~ "*", TRUE ~ "ns")
+}
+
+brackets <- scores %>%
+  group_by(Module) %>%
+  summarise(y_max = max(Score), .groups = "drop") %>%
+  left_join(dplyr::select(plot_test, Module, p), by = "Module") %>%
+  mutate(label = signif_label(p),
+         top = y_max * 1.10, foot = y_max * 1.03,
+         star_y = top + 0.04 * y_max, y_upper = star_y + 0.08 * y_max)
+
+p_modules <- ggplot(scores, aes(Sample_Type, Score, fill = Sample_Type)) +
+  geom_boxplot(width = 0.55, outlier.shape = NA, color = "black", linewidth = 0.8, alpha = 0.95) +
+  geom_jitter(width = 0.08, size = 2.3, shape = 21, color = "black", fill = "black", alpha = 0.85) +
+  geom_blank(data = brackets, aes(x = 1.5, y = y_upper), inherit.aes = FALSE) +
+  geom_segment(data = brackets, aes(x = 1, xend = 2, y = top, yend = top), inherit.aes = FALSE, linewidth = 0.9) +
+  geom_segment(data = brackets, aes(x = 1, xend = 1, y = foot, yend = top), inherit.aes = FALSE, linewidth = 0.9) +
+  geom_segment(data = brackets, aes(x = 2, xend = 2, y = foot, yend = top), inherit.aes = FALSE, linewidth = 0.9) +
+  geom_text(data = brackets, aes(x = 1.5, y = star_y, label = label), inherit.aes = FALSE, size = 6) +
+  facet_wrap(~ Module, scales = "free_y", nrow = 1) +
+  scale_fill_manual(values = population_cols) +
+  labs(x = NULL, y = "Module score") +
+  coord_cartesian(ylim = c(0, NA), clip = "off") +
+  theme_classic(base_size = 11) +
+  theme(legend.position = "none",
+        strip.background = element_blank(),
+        strip.text = element_text(size = 12, face = "bold", color = "black"),
+        axis.title.y = element_text(size = 12, face = "bold", color = "black"),
+        axis.text.x = element_text(size = 10, face = "bold", color = "black", angle = 45, hjust = 1),
+        axis.text.y = element_text(size = 10, face = "bold", color = "black"),
+        axis.line = element_line(linewidth = 1, color = "black"),
+        axis.ticks = element_line(linewidth = 1, color = "black"),
+        panel.spacing = unit(0.8, "lines"),
+        plot.margin = margin(8, 8, 12, 8))
+
+save_panel(p_modules, fig5_dir, "Module_scores_BAM_Microglia_YAM", 6.5, 4.2)
+p_modules
+```
+
+## Published ChP macrophage subsets (Supp. Fig. 2)
+
+```{r du-vanhove-heatmap, fig.width = 5.8, fig.height = 7.2}
+sample_order <- samples %>% arrange(Sample_Type, MLS_ID) %>% pull(MLS_ID)
+
+ref_genes <- imap_dfr(choroid_ref_sets, ~ tibble(Gene = .x, Subset_raw = .y)) %>%
+  filter(Gene %in% rownames(expr)) %>%
+  mutate(Subset = factor(choroid_ref_labels[Subset_raw], levels = choroid_ref_labels),
+         row_id = paste0(Gene, "__", Subset_raw))
+
+ref_mat <- expr[ref_genes$Gene, sample_order, drop = FALSE]
+rownames(ref_mat) <- ref_genes$row_id
+ref_z <- row_z(ref_mat)
+
+# Within each subset, order genes by epiplexus minus stromal mean z-score
+epi <- sample_order[samples[sample_order, "Sample_Type"] == "Epiplexus"]
+stro <- setdiff(sample_order, epi)
+ref_genes <- ref_genes %>%
+  mutate(diff = rowMeans(ref_z[row_id, epi, drop = FALSE]) - rowMeans(ref_z[row_id, stro, drop = FALSE])) %>%
+  arrange(Subset, desc(diff))
+ref_z <- ref_z[ref_genes$row_id, ]
+
+ph_ref <- pheatmap(ref_z,
+                   color = heat_cols, breaks = heat_breaks,
+                   cluster_rows = FALSE, cluster_cols = FALSE,
+                   annotation_row = data.frame(Subset = ref_genes$Subset, row.names = ref_genes$row_id),
+                   annotation_col = data.frame(Population = samples[sample_order, "Sample_Type"],
+                                               row.names = sample_order),
+                   annotation_colors = list(
+                     Population = population_cols,
+                     Subset = setNames(c("#8dd3c7", "#80b1d3", "#fb8072", "#fdb462"), choroid_ref_labels)),
+                   annotation_names_row = FALSE, annotation_names_col = FALSE,
+                   labels_row = ref_genes$Gene, show_colnames = FALSE,
+                   gaps_row = head(cumsum(rle(as.character(ref_genes$Subset))$lengths), -1),
+                   gaps_col = length(epi),
+                   fontsize_row = 8, fontsize = 10, border_color = NA, silent = TRUE)
+
+save_grob(ph_ref$gtable, figS2_dir, "Heatmap_Du_VanHove_genes", 5.8, 7.2)
+grid::grid.draw(ph_ref$gtable)
+```
+
+```{r session}
+sessionInfo()
+```

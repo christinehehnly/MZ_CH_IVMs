@@ -1,0 +1,13 @@
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store
+*.html
+analysis/*_files/
+analysis/*_cache/
+
+R/config_local.R
+data/raw/
+data/processed/
+results/
+_to_delete/

@@ -1,0 +1,16 @@
+Term,Library,p-value,q-value,z-score,combined score
+abnormal cellular extravasation MP:0009858,MGI_Mammalian_Phenotype_Level_4_2021,1.8836e-7,0.000093429,102,1579
+abnormal leukocyte physiology MP:0002442,MGI_Mammalian_Phenotype_Level_4_2021,0.0000017068,0.0003356,55.8,741.1
+abnormal leukocyte migration MP:0003156,MGI_Mammalian_Phenotype_Level_4_2021,0.0000020297,0.0003356,53.26,698.1
+abnormal blood cell morphology/development MP:0002429,MGI_Mammalian_Phenotype_Level_4_2021,0.0000095043,0.001179,89.97,1040
+increased susceptibility to bacterial infection MP:0002412,MGI_Mammalian_Phenotype_Level_4_2021,0.00003079,0.003054,15.94,165.6
+B cell receptor signaling pathway (GO:0050853),GO_Biological_Process_2021,0.000036355,0.0112,55.11,563.3
+glial cell migration (GO:0008347),GO_Biological_Process_2021,0.000073374,0.0112,221.7,2111
+negative regulation of type 2 immune response (GO:0002829),GO_Biological_Process_2021,0.000073374,0.0112,221.7,2111
+positive regulation of glial cell migration (GO:1903977),GO_Biological_Process_2021,0.000097715,0.0112,184.8,1706
+regulation of interleukin-2 production (GO:0032663),GO_Biological_Process_2021,0.0001032,0.0112,37.94,348.2
+Glycosaminoglycan degradation,KEGG_2021_Human,0.0005889,0.03593,65.18,484.8
+Hematopoietic cell lineage,KEGG_2021_Human,0.01519,0.3348,11.38,47.64
+Osteoclast differentiation,KEGG_2021_Human,0.02423,0.3348,8.816,32.8
+Lysosome,KEGG_2021_Human,0.02459,0.3348,8.746,32.41
+Insulin signaling pathway,KEGG_2021_Human,0.02788,0.3348,8.159,29.21

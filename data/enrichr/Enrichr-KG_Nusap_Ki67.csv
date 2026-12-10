@@ -1,0 +1,16 @@
+Term,Library,p-value,q-value,z-score,combined score
+microtubule cytoskeleton organization involved in mitosis (GO:1902850),GO_Biological_Process_2021,4.378e-29,3.1259e-26,45.17,2950
+mitotic spindle organization (GO:0007052),GO_Biological_Process_2021,8.0051e-27,2.8578e-24,35.27,2119
+DNA metabolic process (GO:0006259),GO_Biological_Process_2021,4.4801e-26,1.0663e-23,22.75,1328
+mitotic sister chromatid segregation (GO:0000070),GO_Biological_Process_2021,4.1535e-23,7.414e-21,42.74,2203
+DNA replication,KEGG_2021_Human,2.3924e-20,1.3397e-18,100.2,4526
+DNA replication (GO:0006260),GO_Biological_Process_2021,6.3366e-18,9.0486e-16,31.56,1250
+Cell cycle,KEGG_2021_Human,6.2296e-17,1.7443e-15,26.87,1003
+abnormal mitosis MP:0004046,MGI_Mammalian_Phenotype_Level_4_2021,6.3049e-15,3.5371e-12,39.72,1299
+abnormal mitotic spindle morphology MP:0009760,MGI_Mammalian_Phenotype_Level_4_2021,1.9498e-13,5.4691e-11,70.01,2049
+"embryonic lethality before implantation, complete penetrance MP:0011094",MGI_Mammalian_Phenotype_Level_4_2021,2.9725e-13,5.5586e-11,19.31,556.9
+"embryonic lethality between implantation and somite formation, complete penetrance MP:0011096",MGI_Mammalian_Phenotype_Level_4_2021,1.1937e-10,1.3665e-8,10.66,243.6
+embryonic lethality prior to organogenesis MP:0013292,MGI_Mammalian_Phenotype_Level_4_2021,1.2179e-10,1.3665e-8,8.858,202.2
+Progesterone-mediated oocyte maturation,KEGG_2021_Human,6.8008e-10,1.2695e-8,19.12,403.5
+Oocyte meiosis,KEGG_2021_Human,8.2987e-9,1.1618e-7,14.44,268.6
+Mismatch repair,KEGG_2021_Human,2.7053e-7,0.0000030299,45.97,695.1

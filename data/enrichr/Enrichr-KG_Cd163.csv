@@ -1,0 +1,16 @@
+Term,Library,p-value,q-value,z-score,combined score
+lymphocyte chemotaxis (GO:0048247),GO_Biological_Process_2021,0.000038692,0.006131,54.01,548.7
+regulation of natural killer cell chemotaxis (GO:2000501),GO_Biological_Process_2021,0.000045462,0.006131,285.2,2852
+positive regulation of T-helper 17 cell differentiation (GO:2000321),GO_Biological_Process_2021,0.000045462,0.006131,285.2,2852
+abnormal tumor necrosis factor secretion MP:0008556,MGI_Mammalian_Phenotype_Level_4_2021,0.000045462,0.01117,285.2,2852
+abnormal hypersensitivity reaction MP:0002148,MGI_Mammalian_Phenotype_Level_4_2021,0.000045462,0.01117,285.2,2852
+delayed wound healing MP:0002908,MGI_Mammalian_Phenotype_Level_4_2021,0.000053554,0.01117,48.13,473.3
+receptor-mediated endocytosis (GO:0006898),GO_Biological_Process_2021,0.000059426,0.006131,21.95,213.6
+positive regulation of phagocytosis (GO:0050766),GO_Biological_Process_2021,0.000067818,0.006131,44.27,424.9
+abnormal gastrocnemius morphology MP:0003082,MGI_Mammalian_Phenotype_Level_4_2021,0.0001679,0.02042,129.6,1127
+abnormal seizure response to electrical stimulation MP:0001650,MGI_Mammalian_Phenotype_Level_4_2021,0.0001957,0.02042,118.8,1014
+IL-17 signaling pathway,KEGG_2021_Human,0.0003723,0.02159,24.27,191.6
+Cytokine-cytokine receptor interaction,KEGG_2021_Human,0.009608,0.1425,7.488,34.78
+Viral protein interaction with cytokine and cytokine receptor,KEGG_2021_Human,0.009829,0.1425,14.48,66.95
+AGE-RAGE signaling pathway in diabetic complications,KEGG_2021_Human,0.009829,0.1425,14.48,66.95
+Osteoclast differentiation,KEGG_2021_Human,0.01549,0.1776,11.34,47.26
